@@ -1,6 +1,6 @@
 # Vidur API Documentation
 
-Welcome to the **Vidur External API** — the fastest way to bring Vidur's legal AI capabilities directly into your product. Ask questions against Vidur's knowledge base, stream answers in real time, surface curated news tickers and prompts, and show your users the sources behind every answer.
+Welcome to the **Vidur External API** — the fastest way to bring Vidur's legal AI capabilities directly into your product. Ask questions against Vidur's knowledge base (optionally with a document), stream answers in real time, surface curated news tickers and prompts, and show your users the sources behind every answer.
 
 - **Interactive Swagger UI:** [`/vidur-apis-docs`](https://api.vidur.in/vidur-apis-docs) — explore the endpoints and try them live with your API key.
 - **OpenAPI spec (JSON):** [`/vidur-apis-docs.json`](https://api.vidur.in/vidur-apis-docs.json)
@@ -56,7 +56,7 @@ When the quota is exhausted, the API returns `429` with the message *API query q
 
 | # | Method | Endpoint | Description |
 | --- | --- | --- | --- |
-| 1 | `POST` | `/vidur-apis/v1/ask-question` | Ask a legal question and stream the answer (SSE) |
+| 1 | `POST` | `/vidur-apis/v1/ask-question` | Ask a legal question and stream the answer (SSE); optional document upload |
 | 2 | `GET` | `/vidur-apis/v1/latest-ticker` | Get the latest news ticker list |
 | 3 | `GET` | `/vidur-apis/v1/prompt-library` | List curated Vidur prompt library entries |
 | 4 | `POST` | `/vidur-apis/v1/conversations/citation` | Fetch citation PDF URLs for an answer source |
@@ -67,19 +67,26 @@ When the quota is exhausted, the API returns `429` with the message *API query q
 
 `POST /vidur-apis/v1/ask-question`
 
-Ask a legal question and receive the answer as a **Server-Sent Events (SSE)** stream of chunks. Question and answer are grounded in Vidur's knowledge base.
+Ask a legal question and receive the answer as a **Server-Sent Events (SSE)** stream of chunks. Question and answer are grounded in Vidur's knowledge base. You can attach **one** document either via multipart upload or by passing a pre-uploaded `file` object in JSON.
 
-### Request Body (`application/json`)
+### Content types
+
+| Content-Type | When to use |
+| --- | --- |
+| `multipart/form-data` | Ask with an optional document in the `files` field |
+
+### Fields
 
 | Field | Type | Required | Description |
 | --- | --- | --- | --- |
 | `question` | string | ✅ | User question (max 200 characters) |
 | `law_type` | string | ✅ | Law type filter — see [Law Types](#law-types) |
 | `answer_style` | string | — | Answer style — see [Answer Styles](#answer-styles) |
-| `conversation_id` | string | — | Continue an existing conversation (max 128 chars). Generated automatically if omitted. |
+| `conversation_id` | string | — | Continue an existing conversation (max 128 chars; letters, numbers, `.`, `_`, `-`). Generated automatically if omitted. |
 | `caller_id` | string | — | Your end-user identifier (max 128 chars). Defaults to `provider-{id}`. |
-| `message_history` | array | — | Conversation history in **descending** order, max 6 items. Each item: `{ "role": "system" \| "user" \| "assistant", "content": "..." }` |
-| `grounding` | boolean | — | Enable web-search grounding |
+| `message_history` | array \| string | — | Conversation history in **descending** order, max 6 items. Each item: `{ "role": "system" \| "user" \| "assistant", "content": "..." }`. For multipart, send as a JSON string. |
+| `grounding` | boolean \| string | — | Enable web-search grounding. For multipart, use `"true"` / `"false"`. |
+| `files` | file | — | Multipart only: optional document — **PDF, DOC, or DOCX**. Max **1** file, **100 MB**, **200 PDF pages**. |
 
 ### Response (`text/event-stream`)
 
@@ -93,24 +100,19 @@ The response is an SSE stream with three event types:
 
 The `end` event's `sources` array contains the supporting references — pass an entry to the [Citations](#4-conversation-citations) endpoint to get its PDF.
 
-### Example
+### Example (multipart, with document)
 
 ```bash
 curl -N -X POST "https://api.vidur.in/vidur-apis/v1/ask-question" \
-  -H "Content-Type: application/json" \
   -H "x-api-key: $VIDUR_API_KEY" \
-  -d '{
-    "question": "What is the deadline for filing GSTR-3B?",
-    "law_type": "GST",
-    "answer_style": "VIDUR",
-    "message_history": [
-      { "role": "user", "content": "Tell me about GST returns" },
-      { "role": "assistant", "content": "GST returns are periodic filings..." }
-    ]
-  }'
+  -F "question=Summarize the key obligations in this agreement" \
+  -F "law_type=CONTRACTS_AND_DRAFTING" \
+  -F "answer_style=VIDUR" \
+  -F "grounding=false" \
+  -F "files=@./contract.pdf"
 ```
 
-**Errors:** `400` invalid request body · `401` missing or invalid `x-api-key` · `429` API query quota exhausted
+**Errors:** `400` invalid body or upload · `401` missing or invalid `x-api-key` · `403` document exceeds 200-page limit · `429` API query quota exhausted
 
 ---
 
@@ -241,6 +243,8 @@ Used in `ask-question` (`law_type`) and `prompt-library` (`law_type` / `allowed_
 - `BUDGET`
 - `LABOUR_CODES`
 - `DPDP_LAW`
+- `INTERNATIONAL_TAXATION`
+- `UAE`
 
 ### Answer Styles
 
@@ -266,8 +270,9 @@ All errors return a consistent JSON body:
 
 | Status | Meaning |
 | --- | --- |
-| `400` | Bad request — invalid or missing body / parameters |
+| `400` | Bad request — invalid or missing body / parameters / upload |
 | `401` | Unauthorized — missing or invalid `x-api-key` |
+| `403` | Forbidden — document exceeds page limit (ask-question upload) |
 | `429` | API query quota exhausted (ask-question) |
 | `500` | Server error |
 
